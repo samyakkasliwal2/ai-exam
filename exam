@@ -1,0 +1,106 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
+
+#define SIGNALS 4
+#define DIRS 2
+#define GENES (SIGNALS * DIRS)
+#define POP 40
+#define GENS 100
+#define MIN_G 10
+#define MAX_G 60
+#define LOST 4
+#define SAT 0.5
+#define PC 0.8
+#define PM 0.1
+#define TOURN 3
+
+const double vol[GENES] = {20, 12, 30, 18, 14, 25, 28, 10};
+
+typedef struct { int g[GENES]; double fit; } Ind;
+
+int rnd(int a, int b) { return a + rand() % (b - a + 1); }
+double rf(void) { return rand() / (double)RAND_MAX; }
+
+double avg_wait(const int *g) {
+    double tot = 0, vsum = 0;
+    for (int s = 0; s < SIGNALS; s++) {
+        double C = 0;
+        for (int d = 0; d < DIRS; d++) C += g[s*DIRS+d] + LOST;
+        for (int d = 0; d < DIRS; d++) {
+            int i = s*DIRS+d;
+            double v = vol[i] / 60.0;
+            double ge = g[i];
+            double cap = SAT * ge / C;
+            double x = v / cap;
+            double delay = (C - ge) * (C - ge) / (2.0 * C);
+            if (x > 1.0) delay += 30.0 * (x - 1.0);
+            tot += vol[i] * delay;
+            vsum += vol[i];
+        }
+    }
+    return tot / vsum;
+}
+
+void eval(Ind *a) { a->fit = avg_wait(a->g); }
+
+Ind tournament(Ind *p) {
+    Ind best = p[rand() % POP];
+    for (int i = 1; i < TOURN; i++) {
+        Ind c = p[rand() % POP];
+        if (c.fit < best.fit) best = c;
+    }
+    return best;
+}
+
+void print_timings(const char *title, const int *g) {
+    printf("%s\n  Signal  Dir1(s)  Dir2(s)  Cycle(s)\n", title);
+    for (int s = 0; s < SIGNALS; s++)
+        printf("  S%d      %5d    %5d    %5d\n", s+1, g[s*2], g[s*2+1],
+               g[s*2] + g[s*2+1] + 2*LOST);
+    printf("  Avg waiting time = %.2f s\n\n", avg_wait(g));
+}
+
+int main(void) {
+    srand((unsigned)time(NULL));
+    Ind pop[POP], next[POP], best;
+    int init[GENES];
+    for (int i = 0; i < GENES; i++) init[i] = 30;
+
+    for (int i = 0; i < POP; i++) {
+        for (int j = 0; j < GENES; j++) pop[i].g[j] = rnd(MIN_G, MAX_G);
+        eval(&pop[i]);
+    }
+    best = pop[0];
+    printf("Generation  BestWait(s)\n");
+    for (int gen = 0; gen <= GENS; gen++) {
+        for (int i = 0; i < POP; i++) if (pop[i].fit < best.fit) best = pop[i];
+        if (gen % 10 == 0) printf("%6d      %.3f\n", gen, best.fit);
+        if (gen == GENS) break;
+
+        next[0] = best;
+        for (int i = 1; i < POP; i += 2) {
+            Ind p1 = tournament(pop), p2 = tournament(pop), c1 = p1, c2 = p2;
+            if (rf() < PC) {
+                int cp = rnd(1, GENES - 1);
+                for (int j = cp; j < GENES; j++) { c1.g[j] = p2.g[j]; c2.g[j] = p1.g[j]; }
+            }
+            for (int j = 0; j < GENES; j++) {
+                if (rf() < PM) c1.g[j] += rnd(-5, 5);
+                if (rf() < PM) c2.g[j] += rnd(-5, 5);
+                if (c1.g[j] < MIN_G) c1.g[j] = MIN_G; if (c1.g[j] > MAX_G) c1.g[j] = MAX_G;
+                if (c2.g[j] < MIN_G) c2.g[j] = MIN_G; if (c2.g[j] > MAX_G) c2.g[j] = MAX_G;
+            }
+            eval(&c1); eval(&c2);
+            next[i] = c1;
+            if (i + 1 < POP) next[i+1] = c2;
+        }
+        for (int i = 0; i < POP; i++) pop[i] = next[i];
+    }
+    printf("\n");
+    print_timings("Initial (fixed 30s) timings:", init);
+    print_timings("Optimized timings (GA):", best.g);
+    printf("Waiting time reduced by %.1f%%\n",
+           100.0 * (avg_wait(init) - best.fit) / avg_wait(init));
+    return 0;
+}
